@@ -68,6 +68,7 @@ Tools are Go commands under `port/tools`, run with `go run ./port/tools/<group>/
 ## Next
 
 1. Pin the host's npm packages to upstream's pnpm-lock.yaml (`seam/bun-runtime`).
-2. The extension scanner, so the init data and `$startExtensionHost` carry the built-in extensions (`seam/init-data`), and the main-thread services behind the startup calls (`seam/main-thread-actors`).
-3. Reference screenshots of VS Code 1.151.0 at 1440x900 and a Go pixel diff (`look/screenshot-diff`).
-4. Text buffer: port `pieceTreeTextBuffer` with its tests, then measure.
+2. A real-extension compatibility harness: load upstream's built-in extensions from `upstream/extensions` unchanged in the host, activate them, and record per API what they call, feeding `port/compatibility/api.md`.
+3. The extension scanner, so the init data and `$startExtensionHost` carry the built-in extensions (`seam/init-data`), and the main-thread services behind the startup calls (`seam/main-thread-actors`).
+4. Reference screenshots of VS Code 1.151.0 at 1440x900 and a Go pixel diff (`look/screenshot-diff`).
+5. Text buffer: port `pieceTreeTextBuffer` with its tests, then measure.
