@@ -1,0 +1,7 @@
+# The upstream VS Code checkout (or a link to it), read through VSCODE_SRC, never committed.
+/upstream
+/out/
+/out-exthost/
+*.test
+*.prof
+/gocode
