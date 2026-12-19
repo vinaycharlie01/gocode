@@ -46,6 +46,10 @@ Rules:
 2. `bootstrap.Workbench` finds upstream, loads the color theme `Dark 2026` (1.151.0's `ThemeSettingDefaults.COLOR_THEME_DARK`) from `extensions/theme-defaults` through `application/theme.LoadContributed`, and builds the `workbench.Workbench` with `layout.DefaultState`.
 3. `gui.Run` opens a frameless 1440x900 window (`DEFAULT_WORKSPACE_WINDOW_SIZE`) and draws `Workbench.Scene` each frame.
 
+## Concurrency
+
+The rules and the patterns are in `docs/performance.md` ("Strict rules", "Goroutines and channels in GoCode"). In short: the GUI goroutine draws and drains result channels without blocking; every process, socket and disk operation runs on a goroutine an adapter owns, started by its `Run` or `Start` and ended before `Run` returns or `Close` returns. `Persistent.Run` owns the protocol's read, write and keep-alive goroutines; `RPC.Run` owns one goroutine per host request; `Host` owns the process wait.
+
 ## Tests
 
 `go test ./...` runs everything that needs no GPU. `internal/adapters/inbound/gui` renders offscreen and skips when no GL context exists (run it under a display or Xvfb). Tests that read upstream skip when no checkout is found.

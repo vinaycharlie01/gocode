@@ -77,33 +77,46 @@ func AppendFrame(dst []byte, f Frame) []byte {
 // ProtocolReader.acceptChunk does. It is not safe for concurrent use.
 type FrameReader struct {
 	buf []byte
+	// off is where the next frame starts in buf. Next only advances it;
+	// Push moves the unread bytes to the front once per chunk, so a chunk of
+	// n frames costs O(size), not O(n*size).
+	off int
 }
 
 // Push appends a chunk read from the socket.
 func (r *FrameReader) Push(chunk []byte) {
+	if r.off > 0 {
+		n := copy(r.buf, r.buf[r.off:])
+		r.buf = r.buf[:n]
+		r.off = 0
+	}
 	r.buf = append(r.buf, chunk...)
 }
 
 // Next returns the next whole frame, or false when more bytes are needed.
 // The frame's Data is a copy, so it stays valid after later pushes.
 func (r *FrameReader) Next() (Frame, bool) {
-	if len(r.buf) < HeaderLength {
+	unread := r.buf[r.off:]
+	if len(unread) < HeaderLength {
 		return Frame{}, false
 	}
-	size := int(binary.BigEndian.Uint32(r.buf[9:13]))
-	if len(r.buf) < HeaderLength+size {
+	size := int(binary.BigEndian.Uint32(unread[9:13]))
+	if len(unread) < HeaderLength+size {
 		return Frame{}, false
 	}
 	f := Frame{
-		Type: FrameType(r.buf[0]),
-		ID:   binary.BigEndian.Uint32(r.buf[1:5]),
-		Ack:  binary.BigEndian.Uint32(r.buf[5:9]),
-		Data: append([]byte(nil), r.buf[HeaderLength:HeaderLength+size]...),
+		Type: FrameType(unread[0]),
+		ID:   binary.BigEndian.Uint32(unread[1:5]),
+		Ack:  binary.BigEndian.Uint32(unread[5:9]),
+		Data: append([]byte(nil), unread[HeaderLength:HeaderLength+size]...),
 	}
-	rest := copy(r.buf, r.buf[HeaderLength+size:])
-	r.buf = r.buf[:rest]
+	r.off += HeaderLength + size
+	if r.off == len(r.buf) {
+		r.buf = r.buf[:0]
+		r.off = 0
+	}
 	return f, true
 }
 
 // Buffered reports the bytes waiting for the rest of a frame.
-func (r *FrameReader) Buffered() int { return len(r.buf) }
+func (r *FrameReader) Buffered() int { return len(r.buf) - r.off }
