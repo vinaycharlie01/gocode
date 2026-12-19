@@ -1,0 +1,22 @@
+{
+  "extraKnownMarketplaces": {
+    "ecc": {
+      "source": {
+        "source": "github",
+        "repo": "affaan-m/ECC"
+      }
+    },
+    "samber": {
+      "source": {
+        "source": "github",
+        "repo": "samber/cc"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "ecc@ecc": true,
+    "cc-skills-golang@samber": true,
+    "cc-skills@samber": true
+  },
+  "enabledMcpjsonServers": ["serena"]
+}

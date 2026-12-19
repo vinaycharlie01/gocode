@@ -1,0 +1,27 @@
+diff --git a/src/vs/workbench/api/node/extensionHostProcess.ts b/src/vs/workbench/api/node/extensionHostProcess.ts
+index 0f57372..2b2b6d7 100644
+--- a/src/vs/workbench/api/node/extensionHostProcess.ts
++++ b/src/vs/workbench/api/node/extensionHostProcess.ts
+@@ -381,12 +381,16 @@ function connectToRenderer(protocol: IMessagePassingProtocol): Promise<IRenderer
+ 				// e.g. while-true or process.nextTick endless loops
+ 				// So also use the native node module to do it from a separate thread
+ 				let watchdog: typeof nativeWatchdog;
+-				try {
+-					watchdog = require('@vscode/native-watchdog');
+-					watchdog.start(initData.parentPid);
+-				} catch (err) {
+-					// no problem...
+-					onUnexpectedError(err);
++				// GoCode: Bun panics when the addon calls uv_thread_create (oven-sh/bun#18546).
++				// The parentPid poll above still ends the host when its parent dies.
++				if (!process.versions.bun) {
++					try {
++						watchdog = require('@vscode/native-watchdog');
++						watchdog.start(initData.parentPid);
++					} catch (err) {
++						// no problem...
++						onUnexpectedError(err);
++					}
+ 				}
+ 			}
+ 
