@@ -1,4 +1,7 @@
-package main
+// Package npmpin installs npm packages at the exact versions of a pnpm lock:
+// it turns the lock into a package.json with overrides that Bun or npm honour,
+// and checks the installed tree against the lock afterwards.
+package npmpin
 
 import (
 	"encoding/json"
@@ -14,7 +17,7 @@ import (
 	"github.com/vinaycharlie01/gocode/port/tools/internal/pnpmlock"
 )
 
-func readLock(path string) (*pnpmlock.Lock, error) {
+func ReadLock(path string) (*pnpmlock.Lock, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open lock: %w", err)
@@ -27,15 +30,20 @@ func readLock(path string) (*pnpmlock.Lock, error) {
 	return lock, nil
 }
 
-// pinned returns the locked closure of the direct dependencies and the
+// Pin returns the locked closure of the root importer's direct dependencies and the
 // overrides that pin it: one per package name that the closure holds at a
 // single version and that is not itself direct, plus upstream's nested
-// overrides (lock_pin.go). Bun's overrides apply by
+// overrides (nested.go). Bun's overrides apply by
 // name to the whole tree, so a name the lock holds at several versions cannot
 // be pinned this way; those are left to their ranges and checkInstalled
 // still refuses any version outside the lock.
-func pinned(lock *pnpmlock.Lock, direct map[string]string) ([]pnpmlock.Package, map[string]any, error) {
-	closure, err := lock.Closure(sortedKeys(direct))
+func Pin(lock *pnpmlock.Lock, direct map[string]string) ([]pnpmlock.Package, map[string]any, error) {
+	return PinIn(lock, ".", direct)
+}
+
+// PinIn is Pin for the importer at path ("extensions/git").
+func PinIn(lock *pnpmlock.Lock, importer string, direct map[string]string) ([]pnpmlock.Package, map[string]any, error) {
+	closure, err := lock.ClosureOf(importer, SortedKeys(direct))
 	if err != nil {
 		return nil, nil, fmt.Errorf("lock closure: %w", err)
 	}
@@ -77,7 +85,7 @@ var ErrNotLocked = errors.New("installed packages differ from upstream's pnpm-lo
 // installed at a version the lock does not resolve, or when a package the
 // lock requires is missing. Optional packages (platform addons) may be
 // missing.
-func checkInstalled(nodeModules string, closure []pnpmlock.Package) error {
+func CheckInstalled(nodeModules string, closure []pnpmlock.Package) error {
 	installed, err := installedPackages(nodeModules)
 	if err != nil {
 		return err
@@ -162,7 +170,7 @@ func packageID(manifest string) (string, error) {
 	return pkg.Name + "@" + pkg.Version, nil
 }
 
-func sortedKeys[V any](m map[string]V) []string {
+func SortedKeys[V any](m map[string]V) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)

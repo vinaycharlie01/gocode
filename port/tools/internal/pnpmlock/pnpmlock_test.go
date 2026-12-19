@@ -187,3 +187,98 @@ func TestUpstreamLock(t *testing.T) {
 		}
 	}
 }
+
+func TestClosureOfImporter(t *testing.T) {
+	l, err := Parse(strings.NewReader(fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := l.ClosureOf("build", []string{"tool"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []Package{{Name: "tool", Version: "1.0.0"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ClosureOf(build) = %v, want %v", got, want)
+	}
+	if _, err := l.ClosureOf("none", []string{"tool"}); err == nil {
+		t.Error("ClosureOf of a missing importer: no error")
+	}
+	if _, err := l.ClosureOf(".", []string{"tool"}); err == nil {
+		t.Error("ClosureOf(.) of build's dependency: no error")
+	}
+	if v, ok := l.VersionIn("build", "tool"); !ok || v != "1.0.0" {
+		t.Errorf("VersionIn(build, tool) = %q, %v", v, ok)
+	}
+}
+
+func TestDependencyOf(t *testing.T) {
+	l, err := Parse(strings.NewReader(fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		pkg  Package
+		dep  string
+		want string
+		ok   bool
+	}{
+		{"through a peer suffix", Package{Name: "agent", Version: "1.2.0"}, "debug", "4.4.3", true},
+		{"an alias", Package{Name: "agent", Version: "1.2.0"}, "width-cjs", "4.2.3", true},
+		{"optional", Package{Name: "agent", Version: "1.2.0"}, "native", "2.0.0", true},
+		{"not a dependency", Package{Name: "agent", Version: "1.2.0"}, "tool", "", false},
+		{"unknown package", Package{Name: "agent", Version: "9.9.9"}, "debug", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := l.DependencyOf(tt.pkg, tt.dep)
+			if got != tt.want || ok != tt.ok {
+				t.Errorf("DependencyOf = %q, %v; want %q, %v", got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}
+
+func TestParsePackageExtensions(t *testing.T) {
+	const ws = `packages:
+  - extensions
+overrides:
+  koffi: 3.2.1
+# a comment
+packageExtensions:
+  '@vscode/extension-telemetry':
+    dependencies:
+      '@microsoft/applicationinsights-common': ^3.3.4
+    peerDependencies:
+      tslib: '*'
+patchedDependencies:
+  foundry-local-sdk: build/npm/patches/foundry-local-sdk.patch
+`
+	got, err := ParsePackageExtensions(strings.NewReader(ws))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[string]string{"@vscode/extension-telemetry": {"@microsoft/applicationinsights-common": "^3.3.4"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if _, err := ParsePackageExtensions(strings.NewReader("packageExtensions:\n      orphan: 1\n")); !errors.Is(err, ErrSyntax) {
+		t.Errorf("orphan dependency: err = %v, want ErrSyntax", err)
+	}
+}
+
+func TestUpstreamWorkspace(t *testing.T) {
+	src := upstream.RequireSource(t)
+	f, err := os.Open(filepath.Join(src, "pnpm-workspace.yaml"))
+	if err != nil {
+		t.Skip(err)
+	}
+	defer f.Close()
+	got, err := ParsePackageExtensions(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := got["@vscode/extension-telemetry"]["@microsoft/applicationinsights-common"]; v == "" {
+		t.Errorf("upstream's packageExtensions miss @microsoft/applicationinsights-common: %v", got)
+	}
+}

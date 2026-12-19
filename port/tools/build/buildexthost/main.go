@@ -33,6 +33,7 @@ import (
 
 	"github.com/vinaycharlie01/gocode/internal/base/jsonc"
 	"github.com/vinaycharlie01/gocode/internal/upstream"
+	"github.com/vinaycharlie01/gocode/port/tools/internal/npmpin"
 )
 
 // entry does for the host what upstream's bootstrap-fork.ts and
@@ -209,9 +210,9 @@ var bare = regexp.MustCompile(`(?:from\s*|import\s*\(\s*|require\d*\s*\(\s*|impo
 // installPackages writes out-exthost/package.json with the packages the bundle
 // imports, pinned to the exact versions upstream's pnpm-lock.yaml resolves,
 // with the packages they pull in pinned through overrides, installs them, and
-// checks the installed tree against the lock (lock.go).
+// checks the installed tree against the lock (port/tools/internal/npmpin).
 func installPackages(ctx context.Context, src, out, bun string) error {
-	lock, err := readLock(filepath.Join(src, "pnpm-lock.yaml"))
+	lock, err := npmpin.ReadLock(filepath.Join(src, "pnpm-lock.yaml"))
 	if err != nil {
 		return err
 	}
@@ -233,9 +234,9 @@ func installPackages(ctx context.Context, src, out, bun string) error {
 		}
 	}
 	if len(unknown) > 0 {
-		slog.Warn("bundle imports packages upstream's lock does not list", "packages", strings.Join(sortedKeys(unknown), " "))
+		slog.Warn("bundle imports packages upstream's lock does not list", "packages", strings.Join(npmpin.SortedKeys(unknown), " "))
 	}
-	closure, overrides, err := pinned(lock, deps)
+	closure, overrides, err := npmpin.Pin(lock, deps)
 	if err != nil {
 		return err
 	}
@@ -259,7 +260,7 @@ func installPackages(ctx context.Context, src, out, bun string) error {
 	if err := command(ctx, out, bun, "install", "--no-save"); err != nil {
 		return fmt.Errorf("install packages: %w", err)
 	}
-	return checkInstalled(filepath.Join(out, "node_modules"), closure)
+	return npmpin.CheckInstalled(filepath.Join(out, "node_modules"), closure)
 }
 
 var builtins = map[string]bool{}

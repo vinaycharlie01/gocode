@@ -1,4 +1,4 @@
-package main
+package npmpin
 
 import (
 	"errors"
@@ -69,7 +69,7 @@ func fixtureLock(t *testing.T) *pnpmlock.Lock {
 func TestPinned(t *testing.T) {
 	l := fixtureLock(t)
 	direct := map[string]string{"kerberos": "2.1.1", "spdlog": "0.15.8"}
-	closure, overrides, err := pinned(l, direct)
+	closure, overrides, err := Pin(l, direct)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestPinned(t *testing.T) {
 
 func TestPinnedLeavesSeveralVersionsToTheCheck(t *testing.T) {
 	l := fixtureLock(t)
-	_, overrides, err := pinned(l, map[string]string{"spdlog": "0.15.8", "certs": "0.3.4"})
+	_, overrides, err := Pin(l, map[string]string{"spdlog": "0.15.8", "certs": "0.3.4"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestCheckInstalled(t *testing.T) {
 		return nm
 	}
 	t.Run("matches", func(t *testing.T) {
-		if err := checkInstalled(tree(t, nil), closure); err != nil {
+		if err := CheckInstalled(tree(t, nil), closure); err != nil {
 			t.Error(err)
 		}
 	})
@@ -151,7 +151,7 @@ func TestCheckInstalled(t *testing.T) {
 		nm := tree(t, func(nm string) {
 			writePackage(t, filepath.Join(nm, "b", "node_modules", "b"), "b", "1.0.0")
 		})
-		err := checkInstalled(nm, closure)
+		err := CheckInstalled(nm, closure)
 		if !errors.Is(err, ErrNotLocked) || !strings.Contains(err.Error(), "b@1.0.0") {
 			t.Errorf("err = %v, want ErrNotLocked naming b@1.0.0", err)
 		}
@@ -161,7 +161,7 @@ func TestCheckInstalled(t *testing.T) {
 		if err := os.RemoveAll(filepath.Join(nm, "b")); err != nil {
 			t.Fatal(err)
 		}
-		err := checkInstalled(nm, closure)
+		err := CheckInstalled(nm, closure)
 		if !errors.Is(err, ErrNotLocked) || !strings.Contains(err.Error(), "missing: [b@2.0.0]") {
 			t.Errorf("err = %v, want b@2.0.0 missing", err)
 		}

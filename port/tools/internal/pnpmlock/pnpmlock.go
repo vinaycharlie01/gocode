@@ -266,9 +266,14 @@ func (p Package) String() string { return p.Name + "@" + p.Version }
 // A package reached through a required path is not Optional even when it is
 // also reached through an optional one.
 func (l *Lock) Closure(roots []string) ([]Package, error) {
-	root := l.Importers["."]
+	return l.ClosureOf(".", roots)
+}
+
+// ClosureOf is Closure for the importer at path ("extensions/git").
+func (l *Lock) ClosureOf(importer string, roots []string) ([]Package, error) {
+	root := l.Importers[importer]
 	if root == nil {
-		return nil, errors.New("pnpm-lock: no root importer")
+		return nil, fmt.Errorf("pnpm-lock: no importer %q", importer)
 	}
 	optional := map[string]bool{} // snapshot key to "reached only optionally"
 	type item struct {
@@ -279,7 +284,7 @@ func (l *Lock) Closure(roots []string) ([]Package, error) {
 	for _, name := range roots {
 		d, ok := root[name]
 		if !ok {
-			return nil, fmt.Errorf("pnpm-lock: %s is not a root dependency", name)
+			return nil, fmt.Errorf("pnpm-lock: %s is not a dependency of %s", name, importer)
 		}
 		key, ok := snapshotKey(name, d.Version)
 		if !ok {
@@ -370,4 +375,33 @@ func (l *Lock) Version(name string) (string, bool) {
 		return "", false
 	}
 	return stripPeers(d.Version), true
+}
+
+// VersionIn returns the exact version pnpm resolved for a dependency of the
+// importer at path.
+func (l *Lock) VersionIn(importer, name string) (string, bool) {
+	d, ok := l.Importers[importer][name]
+	if !ok {
+		return "", false
+	}
+	return stripPeers(d.Version), true
+}
+
+// DependencyOf returns the version the lock resolves for dependency dep of
+// the installed package pkg, whatever its peer suffix.
+func (l *Lock) DependencyOf(pkg Package, dep string) (string, bool) {
+	for key, snap := range l.Snapshots {
+		if stripPeers(key) != pkg.String() {
+			continue
+		}
+		for _, deps := range []map[string]string{snap.Dependencies, snap.OptionalDependencies} {
+			if ref, ok := deps[dep]; ok {
+				if k, ok := snapshotKey(dep, ref); ok {
+					_, version := splitPackage(k)
+					return version, true
+				}
+			}
+		}
+	}
+	return "", false
 }
