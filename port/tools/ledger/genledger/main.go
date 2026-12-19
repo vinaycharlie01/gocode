@@ -137,7 +137,7 @@ func units(src string) ([]ledger.Row, error) {
 			add("extension/"+name, "built-in extension")
 		}
 	}
-	for _, id := range []string{"telemetry/source-search", "telemetry/network-capture", "gallery/open-vsx", "look/screenshot-diff", "perf/memory-benchmark", "perf/startup", "perf/idle", "perf/frame-time", "perf/terminal", "perf/files-search", "perf/exthost-protocol", "arch/hexagonal-imports", "tools/go-only"} {
+	for _, id := range []string{"telemetry/source-search", "telemetry/network-capture", "gallery/open-vsx", "look/screenshot-diff", "perf/memory-benchmark", "perf/startup", "perf/idle", "perf/frame-time", "perf/terminal", "perf/files-search", "perf/exthost-protocol", "perf/workspace-ready", "perf/indexing", "perf/file-open", "perf/large-file-edit", "perf/syntax", "perf/git", "perf/cpu", "perf/extension-activation", "perf/shutdown", "perf/stability", "arch/goroutine-leaks", "arch/hexagonal-imports", "tools/go-only"} {
 		add(id, "cross-cutting check")
 	}
 	return rows, nil

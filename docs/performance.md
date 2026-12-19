@@ -24,6 +24,32 @@ Every metric is measured for GoCode, RSCode and Zed on the same machine in the s
 
 The extension host is upstream's JavaScript on Bun in both RSCode and GoCode, so the Go side wins only through what Go owns: the protocol, the main-thread services, the GUI, the file and process work. Zed has no second process for extensions; where that alone makes a memory number worse, the row names it and the owner decides, as RSCode's owner did for its RSS gate.
 
+## Stretch target: 30 times
+
+Owner, 2026-12-19: pursue 30 times faster than RSCode and Zed (the brief's 20 times raised to 30), with lower memory than both, on every workload below where it is technically achievable. It is an engineering target, not a guarantee: each row reports the measured ratio against the better of RSCode and Zed, and a row is never called met without the benchmark that shows it. Where a workload has a floor no editor can pass (a display refresh, the same upstream extension host on the same Bun, the kernel's file read), the row says so and the target becomes the work above that floor.
+
+| # | Workload | Ledger row | Floor to state when reporting |
+|---|---|---|---|
+| 1 | Cold startup, window with the folder | `perf/startup` | process start and first frame on the display |
+| 2 | Warm startup | `perf/startup` | as 1 |
+| 3 | Workspace ready, CPU settled | `perf/workspace-ready` | the extension host's own activation (same JavaScript as RSCode) |
+| 4 | Workspace indexing | `perf/indexing` | reading every file from disk once |
+| 5 | Search throughput | `perf/files-search` | upstream uses ripgrep; the same work in Go must beat it |
+| 6 | Time to first search result | `perf/files-search` | |
+| 7 | File opening | `perf/file-open` | one read of the file |
+| 8 | Large-file editing | `perf/large-file-edit` | |
+| 9 | Typing latency, key to pixels | `perf/frame-time` | the display refresh (8.3 ms at 120 Hz); measured as the work before the frame is handed over |
+| 10 | Syntax highlighting | `perf/syntax` | |
+| 11 | Git operations | `perf/git` | the git executable when upstream's git extension runs it |
+| 12 | Memory | `perf/memory-benchmark` | the extension host's heap on Bun |
+| 13 | CPU utilization under load | `perf/cpu` | |
+| 14 | Idle resource use | `perf/idle` | |
+| 15 | Extension activation | `perf/extension-activation` | the extension's own code on Bun |
+| 16 | Shutdown | `perf/shutdown` | |
+| 17 | Long-running stability (memory, goroutines, handles over hours) | `perf/stability` | |
+
+When GoCode loses a row to either competitor: profile it (CPU, allocations, blocking, trace), find the bottleneck, change the algorithm or the architecture, measure again with `benchstat`, and record the before and after in `port/notes.md`. A loss is never hidden by a narrower workload, a disabled feature, a warmed cache the others do not get, or `GOGC=off`.
+
 ## Measured so far
 
 `go test -run '^$' -bench . -benchmem ./internal/adapters/outbound/exthost/protocol`, 2026-12-19, the cloud container (4 vCPU Intel Xeon 2.30 GHz, Linux), go 1.24:
@@ -56,8 +82,10 @@ These hold for every change. A change that breaks one is not merged; a rule that
 11. Profile before optimizing, and measure before and after. A change to a hot path comes with `benchstat` of `-count 10` runs from before and after, on the same machine in the same hour, in the commit message or `port/notes.md`. A regression beyond the noise is fixed before merging, not after.
 12. Memory has a budget like time. Large buffers are released or shrunk after a peak; a slice that keeps a large backing array alive is copied out. `GOGC` and `GOMEMLIMIT` are set from a measured budget, not guessed.
 13. `go test -race ./...` passes on every change. A data race is a bug of class 3 whatever the benchmark says.
-14. Atomics and lock-free structures only where a benchmark shows the mutex is the bottleneck; a mutex with short critical sections is the default.
+14. Atomics and lock-free structures only where a benchmark shows the mutex is the bottleneck; a mutex with short critical sections is the default. Channels pass ownership and events, mutexes guard shared state, atomics hold simple counters and flags; immutable snapshots (copy-on-write) let the GUI read a document, a tree or a screen without a lock.
 15. Compare equivalent functionality on equivalent workloads: the same files, extensions, settings and machine for GoCode, RSCode and Zed, with each editor's defaults stated. Never tune a benchmark to the code, skip work the other editors do, remove or defer a feature, or weaken compatibility to get a better number. A GoCode number counts only with every 1:1 feature of the measured path present.
+16. Worker pools are per workload and separate for CPU work (parsing, tokenizing, matching: `GOMAXPROCS` workers) and I/O work (reads, stats, processes: a measured larger bound). Each pool has a bounded queue whose full state is the backpressure, priorities where the user waits (the visible file before the rest of the folder), cancellation by context, a graceful drain on shutdown, errors returned to the submitter, and metrics: queue length, saturation, worker utilization. `singleflight` collapses duplicate requests for the same key (a file's stat, a grammar load).
+17. Garbage collection is never disabled to improve a number. `unsafe` only with a benchmark that shows the gain and a review of the invariant it relies on, named in a comment.
 
 ## Goroutines and channels in GoCode
 
@@ -99,6 +127,10 @@ Planned, each with its benchmark before it is called ported:
 - Terminal: a pty reader goroutine feeds a bounded channel of chunks to one parser goroutine that owns the screen state; the GUI takes a snapshot when it draws, woken by a coalescing signal. A full channel stops reading from the pty, which is the backpressure the kernel already gives a slow reader.
 - Search and file scans: a bounded worker pool over a channel of paths, results merged by one goroutine, cancelled by the next query's context.
 - File watching: events coalesced per path in one goroutine and delivered in batches, as upstream's watcher batches them.
+
+## Tooling and runtime monitoring
+
+Every hot path is measured with `go test -bench -benchmem` and compared with `benchstat`; a regression is investigated with `go tool pprof` (CPU, heap, allocations, mutex and block profiles) and `go tool trace` (scheduler, GC, blocking). The running app will expose `runtime/metrics` (heap, GC cycles and pauses, goroutine count, scheduler latency) and per-pool queue metrics to a local performance view and to the benchmark harness, never to a network service: this is local performance monitoring, not telemetry (the telemetry decision in port/ledger.md).
 
 ## Gates
 
