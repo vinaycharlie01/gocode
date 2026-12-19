@@ -27,7 +27,23 @@ Differences from RSCode by the owner's brief: project automation is Go, not Bun 
 - Theme loading follows `colorThemeData.ts` `_loadColorTheme`: the included file loads first so the including file wins, `"default"` deletes a color, a string that is not a color reads as red (`Color.fromHex`). A depth limit of 32 stops include cycles; upstream has none.
 - JSON with comments: `internal/base/jsonc` blanks comments and trailing commas and uses `encoding/json`. Upstream's `json.ts` recovers from errors and returns a partial value; this port fails the parse. Sufficient for upstream's own files, a gap for user settings (ledger `base/common`).
 - Proxy ids generated from `extHost.protocol.ts` are 172, the same table as RSCode's verified `proxy_ids.rs` (MainThreadCommands 10, ExtHostCommands 92, `MainThreadLanguageModelTools` created as `MainThreadChatSkills`).
-- Skills: Samber `cc-skills-golang` 2.0.1 (the local checkout `vinaycharlie01/cc-skills-golang`, commit 545e9d9) read for this session: project-layout, structs-interfaces, error-handling, concurrency, testing, dependency-injection. The `/plugin marketplace` commands are interactive Claude Code commands and were not run in this cloud session; the plugin update check is open.
+- Skills: Samber `cc-skills-golang` 2.0.1 read for M1: project-layout, structs-interfaces, error-handling, concurrency, testing, dependency-injection. Tooling setup is in "Agent tooling".
+
+## Agent tooling
+
+Checked 2026-12-19: each local checkout was at its upstream head.
+
+| Tool | Version | Pin | Configured in |
+|---|---|---|---|
+| Samber `cc-skills-golang` | 2.0.1 | samber/cc-skills-golang 545e9d9aaf00, through marketplace `samber/cc` 798628ffea78 | `.claude/settings.json` (`cc-skills-golang@samber`, `cc-skills@samber`) |
+| ECC | 2.2.3 | affaan-m/ECC 794513ac4b18 | `.claude/settings.json` (`ecc@ecc`); rules copied to `.claude/rules/ecc` |
+| Serena | 2.1.1.dev0 (after tag v2.1.0) | oraios/serena 15c49a362957, full hash in `.mcp.json` | `.mcp.json`, `.serena/project.yml` (language `go`) |
+| gopls | latest at setup | `go install golang.org/x/tools/gopls@latest` | needed by Serena |
+
+- Serena indexed the 30 Go files and passed `serena project health-check`. Over stdio, its MCP server answers `initialize` and lists `initial_instructions` and `serena_repl` (the claude-code context's REPL interface).
+- Serena sends usage statistics to oraios-software.de on start unless `SERENA_USAGE_REPORTING=false` (src/serena/agent.py `send_usage_info`); `.mcp.json` sets it. This is GoCode's no-telemetry rule applied to its tools.
+- Plugins declared in `.claude/settings.json` load when Claude Code starts in the repository and the folder is trusted; a session that was already running when the file was added does not have them.
+- ECC rules are copied because plugins cannot ship rules (ECC README). `rules/golang/hooks.md` suggests gofmt, go vet and staticcheck hooks; not added yet, `go vet ./...` and `gofmt -l .` run by hand before each commit.
 
 ## Go-only automation
 

@@ -5,3 +5,5 @@ GoCode ports the behavior, constants and tests of Visual Studio Code - Open Sour
 The port's working method (pinned upstream checkout, a Units ledger generated from the upstream tree, the extension host seam over `PersistentProtocol` and `rpcProtocol`, proxy ids generated from `extHost.protocol.ts`) follows RSCode (`rokartur/rscode`, Apache License 2.0). No RSCode code is copied: GoCode's tools and code are written in Go from the upstream sources.
 
 Third-party Go modules and their licenses are listed in `port/dependencies.md`.
+
+`.claude/rules/ecc` holds rule files copied unchanged from ECC (`affaan-m/ECC`, MIT License); its license is beside them.
