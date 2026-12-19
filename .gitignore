@@ -2,6 +2,7 @@
 /upstream
 /out/
 /out-exthost/
+/out-extensions/
 *.test
 *.prof
 /gocode

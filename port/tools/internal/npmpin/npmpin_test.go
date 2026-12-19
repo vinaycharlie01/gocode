@@ -15,6 +15,7 @@ const lockFixture = `lockfileVersion: '9.0'
 
 overrides:
   kerberos@2.1.1>node-addon-api: 7.1.0
+  kerberos@9.9.9>node-addon-api: 6.0.0
   pdfjs-dist>@napi-rs/canvas: '-'
   other@1.0.0>node-addon-api: 7.1.0
 
@@ -106,7 +107,7 @@ func TestNestedOverrides(t *testing.T) {
 	got := nestedOverrides(l, closure)
 	want := map[string]map[string]string{"kerberos": {"node-addon-api": "7.1.0"}}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("nested = %v, want %v (removals and parents outside the closure dropped)", got, want)
+		t.Errorf("nested = %v, want %v (removals, parents outside the closure and other parent versions dropped)", got, want)
 	}
 }
 

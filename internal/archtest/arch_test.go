@@ -148,7 +148,7 @@ func TestGoOnlyAutomation(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		if d.IsDir() {
-			if rel == "upstream" || rel == "out" || rel == "out-exthost" || strings.HasPrefix(d.Name(), ".") && rel != "." {
+			if rel == "upstream" || rel == "out" || rel == "out-exthost" || rel == "out-extensions" || strings.HasPrefix(d.Name(), ".") && rel != "." {
 				return filepath.SkipDir
 			}
 			return nil

@@ -76,13 +76,19 @@ Checked 2026-12-19: each local checkout was at its upstream head.
 - Measured (BenchmarkScanSystem, 96 built-ins, 1.7 MB of manifests and bundles, the 4 vCPU container): encoding/json plus a key-order pass took 36 ms with one goroutine and 19 ms with 4 workers. A one-pass decoder that builds the values and records the key order (decode.go, fuzzed against encoding/json for 700,000 inputs) is 2.7 times faster than encoding/json on typescript-language-features' manifest (445 µs against 1,209 µs) and brought the scan to 14 ms with one goroutine and 8.7 ms with 4 workers, with half the bytes allocated. The pool is GOMAXPROCS workers over an unbuffered channel of folder indexes; each result goes to its index, so the order needs no merge.
 - Upstream caches scanned system extensions (systemExtensionsCachedScanner); GoCode does not yet. That cache is the next step for startup.
 
+### Built-in extension build
+
+- `go run ./port/tools/build/buildextensions` builds upstream's built-in extensions as the product build does (build/lib/extensions.ts): each esbuild.mts run with Bun in a staged copy, files listed by upstream's own vsce 4.1.1 (`vsce ls --no-dependencies`), package.json and JSON files rewritten with JSON.stringify's bytes (port/tools/internal/jsjson, compared with Node on every upstream manifest). 91 extensions, about 11 s with a warm Bun cache on the 4 vCPU container (bundling 3.3 s).
+- Bun is not pnpm; the installs reach upstream's lock with: the hoisted linker, `--omit=peer` (upstream sets autoInstallPeers: false) and a second pass for the peers pnpm resolved (tslib), packageExtensions added as direct dependencies, `parent>child` and `parent@version` override keys for packages the lock holds at several versions, a flat `file:` override for keytar's mock (Bun ignores a nested one and refuses an absolute path), and removal after install for `-` overrides. Each form was probed with Bun 1.4.4 first; every install is then checked against the lock.
+- With the result, 27 of the 30 extensions with code activate on Bun and Node. The first run showed typescript-language-features failing now and then: the empty tab model GoCode sent left window.tabGroups.activeTabGroup undefined, which upstream never sends (it skips zero groups); Boot now sends the one empty group of a new window.
+
 ## Go-only automation
 
 Tools are Go commands under `port/tools`, run with `go run ./port/tools/<group>/<name>` from the repository root. The architecture test refuses shell, Python and JavaScript files and executable scripts. Bun is run only as the extension host runtime and, once it exists, by a Go command that bundles upstream's host.
 
 ## Next
 
-1. Build upstream's built-in extensions that have code (their esbuild.mts and tsconfig, run by a Go tool with Bun) so they activate, then the main-thread services their activation calls (`seam/main-thread-actors`).
+1. The main-thread services the built-in extensions call at activation (`seam/main-thread-actors`): `go test ./internal/adapters/outbound/exthost -run TestActivateBuiltExtensions -v` lists the 46 methods with no actor; Workspace and SecretState first, which npm and microsoft-authentication need to activate, then appRoot in the init data for extension-editing.
 2. A real-extension compatibility harness: load upstream's built-in extensions from `upstream/extensions` unchanged in the host, activate them, and record per API what they call, feeding `port/compatibility/api.md`.
 3. Reference screenshots of VS Code 1.151.0 at 1440x900 and a Go pixel diff (`look/screenshot-diff`).
 4. Text buffer: port `pieceTreeTextBuffer` with its tests, then measure.

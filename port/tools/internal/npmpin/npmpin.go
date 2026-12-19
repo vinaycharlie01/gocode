@@ -33,10 +33,9 @@ func ReadLock(path string) (*pnpmlock.Lock, error) {
 // Pin returns the locked closure of the root importer's direct dependencies and the
 // overrides that pin it: one per package name that the closure holds at a
 // single version and that is not itself direct, plus upstream's nested
-// overrides (nested.go). Bun's overrides apply by
-// name to the whole tree, so a name the lock holds at several versions cannot
-// be pinned this way; those are left to their ranges and checkInstalled
-// still refuses any version outside the lock.
+// overrides (nested.go). A name the lock holds at
+// several versions is pinned under its dependents (pinUnderParents);
+// CheckInstalled refuses any version outside the lock that is left.
 func Pin(lock *pnpmlock.Lock, direct map[string]string) ([]pnpmlock.Package, map[string]any, error) {
 	return PinIn(lock, ".", direct)
 }
@@ -56,7 +55,6 @@ func PinIn(lock *pnpmlock.Lock, importer string, direct map[string]string) ([]pn
 	for parent, children := range nested {
 		overrides[parent] = children
 	}
-	var several []string
 	for name, vs := range versions {
 		if _, ok := direct[name]; ok {
 			continue
@@ -66,15 +64,69 @@ func PinIn(lock *pnpmlock.Lock, importer string, direct map[string]string) ([]pn
 		}
 		if len(vs) == 1 {
 			overrides[name] = vs[0]
-		} else {
-			several = append(several, name+"@"+strings.Join(vs, ","))
 		}
 	}
-	if len(several) > 0 {
-		sort.Strings(several)
-		slog.Info("packages the lock holds at several versions, checked after install", "packages", strings.Join(several, " "))
+	unpinned := pinUnderParents(lock, closure, versions, overrides)
+	if len(unpinned) > 0 {
+		slog.Info("packages the lock holds at several versions that no override pins, checked after install", "packages", strings.Join(unpinned, " "))
 	}
 	return closure, overrides, nil
+}
+
+// pinUnderParents pins each package the closure holds at several versions
+// under the packages that depend on it, in npm's nested form, which Bun
+// honours ("d3-scale": {".": "4.0.2", "d3-array": "3.2.4"}, probed with Bun
+// 1.4.4). A parent whose versions need different children gets a
+// key per version (pinEachVersion); it returns the pins it could not
+// place, as name>child. Upstream's own nested overrides win.
+func pinUnderParents(lock *pnpmlock.Lock, closure []pnpmlock.Package, versions map[string][]string, overrides map[string]any) []string {
+	pins := map[string]map[string]string{}
+	byVersion := map[string]map[string]string{} // parent@version to child to version
+	conflict := map[string]bool{}
+	for _, p := range closure {
+		for dep, v := range lock.Dependencies(p) {
+			if len(versions[dep]) < 2 {
+				continue
+			}
+			if byVersion[p.String()] == nil {
+				byVersion[p.String()] = map[string]string{}
+			}
+			byVersion[p.String()][dep] = v
+			if pins[p.Name] == nil {
+				pins[p.Name] = map[string]string{}
+			}
+			if prev, ok := pins[p.Name][dep]; ok && prev != v {
+				conflict[p.Name+">"+dep] = true
+			}
+			pins[p.Name][dep] = v
+		}
+	}
+	var unpinned []string
+	for _, parent := range SortedKeys(pins) {
+		children := map[string]string{}
+		switch o := overrides[parent].(type) {
+		case string:
+			children["."] = o
+		case map[string]string:
+			children = o
+		}
+		for dep, v := range pins[parent] {
+			if conflict[parent+">"+dep] {
+				if !pinEachVersion(parent, dep, versions[parent], byVersion, overrides) {
+					unpinned = append(unpinned, parent+">"+dep)
+				}
+				continue
+			}
+			if _, ok := children[dep]; !ok {
+				children[dep] = v
+			}
+		}
+		if len(children) > 0 {
+			overrides[parent] = children
+		}
+	}
+	sort.Strings(unpinned)
+	return unpinned
 }
 
 // ErrNotLocked marks an installed tree that differs from upstream's lock.
@@ -177,4 +229,45 @@ func SortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// pinEachVersion pins child under each version of parent with a versioned
+// override key ("d3-array@3.2.4": {"internmap": "2.0.3"}), which Bun 1.4.4
+// honours (probed), for a parent whose versions need different children. It
+// reports false when a key is taken by a value it cannot merge with.
+func pinEachVersion(parent, child string, parentVersions []string, byVersion map[string]map[string]string, overrides map[string]any) bool {
+	for _, pv := range parentVersions {
+		key := parent + "@" + pv
+		v, ok := byVersion[key][child]
+		if !ok {
+			continue
+		}
+		existing, taken := overrides[key]
+		children, isMap := existing.(map[string]string)
+		if taken && !isMap {
+			return false
+		}
+		if children == nil {
+			children = map[string]string{}
+		}
+		children[child] = v
+		overrides[key] = children
+	}
+	return true
+}
+
+// Missing returns the required packages of closure that are not installed
+// under nodeModules.
+func Missing(nodeModules string, closure []pnpmlock.Package) ([]pnpmlock.Package, error) {
+	installed, err := installedPackages(nodeModules)
+	if err != nil {
+		return nil, err
+	}
+	var out []pnpmlock.Package
+	for _, p := range closure {
+		if !p.Optional && !installed[p.String()] {
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }

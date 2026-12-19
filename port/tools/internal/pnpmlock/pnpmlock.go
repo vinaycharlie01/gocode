@@ -405,3 +405,29 @@ func (l *Lock) DependencyOf(pkg Package, dep string) (string, bool) {
 	}
 	return "", false
 }
+
+// Dependencies returns the dependencies and optional dependencies the lock
+// resolves for pkg, name to version, over all its peer variants. An alias
+// ("string-width-cjs: string-width@4.2.3") is left out: it installs under
+// another name than the package it resolves to.
+func (l *Lock) Dependencies(pkg Package) map[string]string {
+	out := map[string]string{}
+	for key, snap := range l.Snapshots {
+		if stripPeers(key) != pkg.String() {
+			continue
+		}
+		for _, deps := range []map[string]string{snap.Dependencies, snap.OptionalDependencies} {
+			for name, ref := range deps {
+				k, ok := snapshotKey(name, ref)
+				if !ok {
+					continue
+				}
+				dep, version := splitPackage(k)
+				if dep == name {
+					out[name] = version
+				}
+			}
+		}
+	}
+	return out
+}

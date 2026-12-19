@@ -44,6 +44,21 @@ type extensionsDelta struct {
 // workbenchModeEditor is workspace.ts WorkbenchMode.Editor.
 const workbenchModeEditor = 1
 
+// editorTabGroup is extHost.protocol.ts IEditorTabGroupDto.
+type editorTabGroup struct {
+	IsActive   bool  `json:"isActive"`
+	ViewColumn int   `json:"viewColumn"` // EditorGroupColumn: the 0-based index in grid order
+	Tabs       []any `json:"tabs"`
+	GroupID    int   `json:"groupId"`
+}
+
+// initialTabGroup is what MainThreadEditorTabs._createTabsModel sends for a
+// new window: its one editor group, active, empty, first in the grid, with
+// the first id EditorGroupModel.IDS gives (0). Upstream never sends an empty
+// model (it skips zero groups), and extensions read window.tabGroups.activeTabGroup
+// at activation (typescript-language-features does).
+var initialTabGroup = editorTabGroup{IsActive: true, ViewColumn: 0, Tabs: []any{}, GroupID: 0}
+
 // telemetryLevelNone is telemetry.ts TelemetryLevel.NONE: telemetry is
 // removed (port/notes.md, decision "telemetry").
 const telemetryLevelNone = 0
@@ -67,7 +82,7 @@ func Boot(ctx context.Context, rpc *RPC) error {
 		}}},
 		{protocol.ProxyExtHostWorkspace, "$initializeWorkspace", []any{nil, workbenchModeEditor, true}},
 		{protocol.ProxyExtHostTelemetry, "$initializeTelemetryLevel", []any{telemetryLevelNone, false}},
-		{protocol.ProxyExtHostEditorTabs, "$acceptEditorTabModel", []any{[]any{}}},
+		{protocol.ProxyExtHostEditorTabs, "$acceptEditorTabModel", []any{[]editorTabGroup{initialTabGroup}}},
 	}
 	for _, n := range notifications {
 		if err := rpc.Notify(n.proxy, n.method, n.args...); err != nil {
