@@ -15,3 +15,20 @@ Every module in `go.mod`, why it is there and its license. A new dependency gets
 | golang.org/x/text | v0.32.0 | Unicode tables in Gio (indirect) | BSD-3-Clause | required by Gio | | |
 
 All licenses are compatible with distributing GoCode under MIT. Wu and Zed (GPL) are references for benchmarks only; no code from them is used.
+
+## Extension host packages
+
+`go run ./port/tools/build/buildexthost` installs, into `out-exthost/node_modules`, the npm packages upstream's bundled extension host imports, at the versions upstream 1.151.0's package.json names. They are upstream's own runtime dependencies, loaded by the host, not linked into the Go binary. The 13 direct packages: @vscode/iconv-lite-umd, @vscode/native-watchdog, @vscode/proxy-agent, @vscode/ripgrep-universal, @vscode/spdlog, @vscode/windows-process-tree, http-proxy-agent, https-proxy-agent, jschardet, kerberos, minimist, undici, vscode-regexpp. With their transitive packages there are 59 packages; their licenses were read from each package.json:
+
+| License | Packages |
+|---|---|
+| MIT | 46 |
+| ISC | 6 |
+| Apache-2.0 | 3: detect-libc@2.1.2, kerberos@2.1.1, tunnel-agent@0.6.0 |
+| BSD-3-Clause | 1: ieee754@1.2.1 |
+| (MIT OR WTFPL), (BSD-2-Clause OR MIT OR Apache-2.0) | expand-template@2.0.3, rc@1.2.8, used under MIT |
+| LGPL-2.1+ | jschardet@3.1.4 |
+
+jschardet (encoding detection, loaded by `importAMDNodeModule`) is LGPL-2.1+, as in upstream VS Code, which ships it the same way. It stays compatible with an MIT GoCode as long as it remains an unmodified, separately replaceable module in node_modules: never bundle it into bootstrap-exthost.js and never patch it. The owner decides whether a release ships it (port/ledger.md, Decisions).
+
+No lockfile pins the transitive versions yet: `bun install` resolves the `^` ranges of upstream's package.json to the newest match, where upstream pins them in package-lock.json. Pinning them to upstream's lock is open (seam/bun-runtime).

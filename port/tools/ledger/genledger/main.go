@@ -98,7 +98,7 @@ func run(root string) error {
 func units(src string) ([]ledger.Row, error) {
 	var rows []ledger.Row
 	add := func(id, area string) { rows = append(rows, ledger.Row{ID: id, Area: area, Status: "todo"}) }
-	for _, id := range []string{"seam/framing", "seam/rpc", "seam/handshake", "seam/init-data", "seam/bun-runtime", "seam/node-control", "seam/vscode-module-bun"} {
+	for _, id := range []string{"seam/framing", "seam/rpc", "seam/handshake", "seam/init-data", "seam/bun-runtime", "seam/node-control", "seam/vscode-module-bun", "seam/main-thread-actors"} {
 		add(id, "extension host seam")
 	}
 	protocol, err := os.ReadFile(filepath.Join(src, "src/vs/workbench/api/common/extHost.protocol.ts"))

@@ -1,0 +1,17 @@
+diff --git a/src/vs/workbench/api/node/extHostExtensionService.ts b/src/vs/workbench/api/node/extHostExtensionService.ts
+index bda1104..4c1695f 100644
+--- a/src/vs/workbench/api/node/extHostExtensionService.ts
++++ b/src/vs/workbench/api/node/extHostExtensionService.ts
+@@ -128,6 +128,12 @@ class NodeModuleRequireInterceptor extends RequireInterceptor {
+ 			}
+ 			return scriptDataUrlSrc;
+ 		};
++		// GoCode: Bun has no module.registerHooks; until the Bun.plugin interceptor
++		// lands (port/ledger/units, exthost/esm-vscode-import), ESM extensions
++		// cannot import vscode on Bun. require('vscode') is served above.
++		if (typeof nodeModule.registerHooks !== 'function') {
++			return;
++		}
+ 		const hooks = nodeModule.registerHooks({
+ 			resolve: (specifier, context, nextResolve) => {
+ 				if (specifier !== 'vscode' || !context.parentURL) {

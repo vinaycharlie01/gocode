@@ -1,0 +1,14 @@
+{
+	"nameShort": "GoCode",
+	"nameLong": "GoCode",
+	"applicationName": "gocode",
+	"dataFolderName": ".gocode",
+	"urlProtocol": "gocode",
+	"extensionsGallery": {
+		"serviceUrl": "https://open-vsx.org/vscode/gallery",
+		"itemUrl": "https://open-vsx.org/vscode/item",
+		"resourceUrlTemplate": "https://open-vsx.org/vscode/unpkg/{publisher}/{name}/{version}/{path}",
+		"controlUrl": "",
+		"nlsBaseUrl": ""
+	}
+}

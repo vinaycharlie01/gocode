@@ -29,6 +29,20 @@ Differences from RSCode by the owner's brief: project automation is Go, not Bun 
 - Proxy ids generated from `extHost.protocol.ts` are 172, the same table as RSCode's verified `proxy_ids.rs` (MainThreadCommands 10, ExtHostCommands 92, `MainThreadLanguageModelTools` created as `MainThreadChatSkills`).
 - Skills: Samber `cc-skills-golang` 2.0.1 read for M1: project-layout, structs-interfaces, error-handling, concurrency, testing, dependency-injection. Tooling setup is in "Agent tooling".
 
+## Milestone 1: extension host
+
+- The bundle: `go run ./port/tools/build/buildexthost` copies `upstream/src` to `out-exthost/build`, applies `port/patches/src-*.patch`, adds the entry `src/bootstrap-exthost.ts` (product and package JSON inlined into `bootstrap-meta.ts`, as upstream's build does), runs `bun build --target=node --format=esm --packages=external`, then installs the packages the bundle imports at upstream's versions. 689 modules, 4.9 MB, about 3 s. Bun 1.4.4 here.
+- Trap: `git apply` inside the GoCode checkout resolves paths against the repository and skips every file outside the current directory, with exit code 0. `applyPatch` stops repository discovery at the build directory (`GIT_CEILING_DIRECTORIES`) and fails on a "Skipped patch" line.
+- Trap: Bun renames `require` in its output (`require6("@vscode/native-watchdog")`), so the import scan matches `require` plus digits, and `importAMDNodeModule(` for the UMD packages loaded from node_modules (iconv-lite-umd, jschardet).
+- Native addons (spdlog, native-watchdog, windows-process-tree, kerberos) build in their postinstall with node-gyp; Bun runs a postinstall only for `trustedDependencies`, which the generated package.json lists.
+- The connection is upstream's IPC-hook path (`extensionHostEnv.ts` IPCExtHostConnection, used by the server): main listens on a Unix socket named as `createRandomIPCHandle` names it, the host gets `VSCODE_EXTHOST_IPC_HOOK`, connects and sends Resume. Desktop VS Code uses a MessagePort instead, which a Go main cannot offer.
+- `PersistentProtocol` (`protocol/persistent.go`) follows `ipc.net.ts`: send numbers Regular messages and acknowledges what came in, an Ack goes 2 s after the last received message, a gap asks for a replay at most every 10 s, a ReplayRequest resends what is unacknowledged, Pause holds writes until Resume, KeepAlive every 5 s, a 20 s unacknowledged-and-silent timeout ends the session. Reconnection is not ported (ledger `seam/framing`).
+- Handshake (`host.go`, `_performHandshake`): Ready (one byte 2), the init data JSON, Initialized (one byte 1), each within 60 s; Close sends Terminate (one byte 3) and kills after `extensionHostGraceTimeMs` (6 s). Proven on node 22 and Bun 1.4.4 against upstream 1.151.0's own `extensionHostProcess` (`TestHandshake`).
+- RPC (`rpc.go`, `rpcProtocol.ts`): every request is acknowledged before it runs, a missing actor answers upstream's "Unknown actor" error and a missing method "Unknown method", Cancel cancels the handler's context, Call matches replies by request id. Upstream spells the sid of MainThreadDialogs `MainThreadDiaglogs`; the error text keeps it.
+- The host's first calls after Initialized: MainThreadLogger.$registerLogger, MainThreadWindow.$getInitialState, MainThreadCommands.$registerCommand, MainThreadTerminalService.$registerProcessSupport, MainThreadSearch.$registerTextSearchProvider, MainThreadTask.$registerSupportedExecutions and $registerTaskSystem, MainThreadChatSkills.$getTools. `$getInitialState` must answer `{isFocused, isActive}` and `$getTools` an array, or the host reports TypeErrors (RSCode found the same).
+- `$startExtensionHost` resolves only after `$initializeWorkspace` (`_readyToStartExtensionHost`), so Boot sends `$initializeConfiguration`, `$initializeWorkspace(null, Editor, trusted)`, `$initializeTelemetryLevel(NONE, false)` and `$acceptEditorTabModel([])` first, as the main-thread customers do when they are created. `TestBoot` passes on node and Bun: one call answered in each direction.
+- Bun needs two patches so far, each written for GoCode against upstream's file. `src-extensionHostProcess-watchdog.patch`: Bun panics when `@vscode/native-watchdog` calls `uv_thread_create` (oven-sh/bun#18546); the 1 s parentPid poll still ends the host. `src-extHostExtensionService-registerHooks.patch`: Bun has no `module.registerHooks`, so the ESM `vscode` interceptor is skipped there for now (ledger `seam/vscode-module-bun`, to port with a `Bun.plugin` resolver as RSCode does). RSCode's patches (Apache-2.0) were read for the approach; no text was copied.
+
 ## Agent tooling
 
 Checked 2026-12-19: each local checkout was at its upstream head.
@@ -51,7 +65,7 @@ Tools are Go commands under `port/tools`, run with `go run ./port/tools/<group>/
 
 ## Next
 
-1. Bundle upstream's extension host for Bun from `upstream/src` with patches (a Go command in `port/tools/build`), needing upstream's `node_modules` (`npm ci` in the reference checkout).
-2. Go: listen on a Unix socket, spawn Bun with `VSCODE_EXTHOST_IPC_HOOK`, run the `PersistentProtocol` handshake and init data, `$startExtensionHost`, answer one `MainThread*` call and make one `ExtHost*` call (`seam/handshake`, `seam/init-data`), on Bun and on Node.
+1. ESM `import 'vscode'` on Bun with a `Bun.plugin` resolver, tested with a fixture ESM extension (`seam/vscode-module-bun`); pin the host's npm packages to upstream's package-lock.json.
+2. The extension scanner, so the init data and `$startExtensionHost` carry the built-in extensions (`seam/init-data`), and the main-thread services behind the startup calls (`seam/main-thread-actors`).
 3. Reference screenshots of VS Code 1.151.0 at 1440x900 and a Go pixel diff (`look/screenshot-diff`).
 4. Text buffer: port `pieceTreeTextBuffer` with its tests, then measure.

@@ -32,7 +32,7 @@ var allowed = map[string][]string{
 	"internal/bootstrap":    {"internal/"},
 	"internal/archtest":     {},
 	"cmd/":                  {"internal/bootstrap", "internal/adapters/inbound/", "internal/application/", "internal/domain/"},
-	"port/tools/":           {"internal/upstream", "port/tools/"},
+	"port/tools/":           {"internal/upstream", "internal/base/", "port/tools/"},
 }
 
 // thirdParty lists, per import prefix, the package prefixes that may use it.
@@ -148,7 +148,7 @@ func TestGoOnlyAutomation(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		if d.IsDir() {
-			if rel == "upstream" || rel == "out" || strings.HasPrefix(d.Name(), ".") && rel != "." {
+			if rel == "upstream" || rel == "out" || rel == "out-exthost" || strings.HasPrefix(d.Name(), ".") && rel != "." {
 				return filepath.SkipDir
 			}
 			return nil

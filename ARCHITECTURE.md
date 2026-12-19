@@ -21,6 +21,7 @@ Dependencies point inward. `internal/archtest/arch_test.go::TestImports` fails t
 | adapters | `internal/adapters/inbound/gui`, `internal/adapters/outbound/*` | application and below. The only code that touches Gio, the disk, processes or sockets. |
 | bootstrap | `internal/bootstrap` | everything. The composition root: builds adapters and services with constructor injection, no container or global registry. |
 | cmd | `cmd/gocode` | bootstrap and the inbound adapter. Flags, `app.Main`. |
+| tools | `port/tools` | upstream, base. Project automation: generators, the ledger check, the extension host bundle. |
 
 Rules:
 
@@ -34,7 +35,10 @@ Rules:
 - Framing: `internal/adapters/outbound/exthost/protocol/frame.go` (`ipc.net.ts` `ProtocolReader`, 13-byte header).
 - Messages: `internal/adapters/outbound/exthost/protocol/rpc.go` (`rpcProtocol.ts` `MessageIO`, `MessageBuffer`).
 - Proxy ids: `internal/adapters/outbound/exthost/protocol/proxyids_gen.go`, written by `port/tools/generate/genproxyids` from `extHost.protocol.ts` (creation order from 1, named by context key).
-- Not built yet: the socket listener, the handshake (`$startExtensionHost` with `EagerManualStart`), init data, the Bun process adapter and the session that answers `MainThread*` calls. See ledger rows `seam/*`.
+- Session: `protocol/persistent.go` (`PersistentProtocol`: message ids, acks, replay, pause, keep-alive, timeout). `Persistent.Run` owns the read goroutine and the keep-alive goroutine; both end when it returns.
+- Process: `internal/adapters/outbound/exthost/host.go::Start` listens on a Unix socket, starts the runtime (Bun, or Node as the control) on `out-exthost/out/bootstrap-exthost.js` with `VSCODE_EXTHOST_IPC_HOOK`, and runs the handshake (Ready, init data from `initdata.go`, Initialized). `Host.Close` sends Terminate and kills after the grace time.
+- Calls: `rpc.go::RPC` routes the host's requests to registered `MainThread*` handlers and matches replies to `Call`; `boot.go::Boot` sends the main-thread initialization and `$startExtensionHost` (`EagerManualStart`). Handlers for unported actors are stubs (ledger `seam/main-thread-actors`).
+- The bundle: `go run ./port/tools/build/buildexthost` builds it from `upstream/src` and `port/patches/src-*.patch`. See ledger rows `seam/*`.
 
 ## Startup
 
