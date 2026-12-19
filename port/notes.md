@@ -68,13 +68,21 @@ Checked 2026-12-19: each local checkout was at its upstream head.
 - Without upstream's own `kerberos@2.1.1>node-addon-api: 7.1.0` override, Bun installs node-addon-api 6.1.0 under kerberos (its `^6.1.0` range). Bun 1.4.4 honours npm's nested form `{"kerberos": {"node-addon-api": "7.1.0"}}` (probed with and without it), so buildexthost carries upstream's nested overrides across (`lock_pin.go`).
 - With the locked prebuild-install 7.1.2, kerberos finds no prebuilt binary and builds from source, which needs the Kerberos headers: `libkrb5-dev` on Linux, as upstream's own CI installs (`.github/actions/install-linux-packages/packages.txt`).
 
+### Extension scanner
+
+- Built-in extensions are scanned as upstream's ExtensionsScanner scans system extensions: every folder with a package.json, JSON.parse of the manifest, the publisher defaulted to undefined_publisher, %key% replaced from package.nls.json (parsed as JSONC), validated (built-ins skip the engines.vscode check), deduplicated by id, invalid ones dropped, sorted by folder name. The description is toExtensionDescription with the manifest spread last.
+- Implicit activation events depend on key order: upstream iterates `contributes` and each `views` object in insertion order. A Go map loses it, so the manifest decoder records those two orders while it parses.
+- The validator tests read upstream's own extensionValidator.test.ts and run each assertion, so they follow upstream when the file changes. semver.valid is node-semver 5.5.0 (upstream's vendored semver.js); the expected answers were taken by running that file under Node.
+- Measured (BenchmarkScanSystem, 96 built-ins, 1.7 MB of manifests and bundles, the 4 vCPU container): encoding/json plus a key-order pass took 36 ms with one goroutine and 19 ms with 4 workers. A one-pass decoder that builds the values and records the key order (decode.go, fuzzed against encoding/json for 700,000 inputs) is 2.7 times faster than encoding/json on typescript-language-features' manifest (445 µs against 1,209 µs) and brought the scan to 14 ms with one goroutine and 8.7 ms with 4 workers, with half the bytes allocated. The pool is GOMAXPROCS workers over an unbuffered channel of folder indexes; each result goes to its index, so the order needs no merge.
+- Upstream caches scanned system extensions (systemExtensionsCachedScanner); GoCode does not yet. That cache is the next step for startup.
+
 ## Go-only automation
 
 Tools are Go commands under `port/tools`, run with `go run ./port/tools/<group>/<name>` from the repository root. The architecture test refuses shell, Python and JavaScript files and executable scripts. Bun is run only as the extension host runtime and, once it exists, by a Go command that bundles upstream's host.
 
 ## Next
 
-1. The extension scanner, so the init data and `$startExtensionHost` carry the built-in extensions (`seam/init-data`), and the main-thread services behind the startup calls (`seam/main-thread-actors`).
+1. Build upstream's built-in extensions that have code (their esbuild.mts and tsconfig, run by a Go tool with Bun) so they activate, then the main-thread services their activation calls (`seam/main-thread-actors`).
 2. A real-extension compatibility harness: load upstream's built-in extensions from `upstream/extensions` unchanged in the host, activate them, and record per API what they call, feeding `port/compatibility/api.md`.
 3. Reference screenshots of VS Code 1.151.0 at 1440x900 and a Go pixel diff (`look/screenshot-diff`).
 4. Text buffer: port `pieceTreeTextBuffer` with its tests, then measure.

@@ -63,6 +63,17 @@ When GoCode loses a row to either competitor: profile it (CPU, allocations, bloc
 | PersistentProtocol round trip, 1 KiB, over a Unix socket | 5.7 µs | 3 |
 | PersistentProtocol stream, 1 KiB messages | 1.59 µs a message, 646 MB/s | 2 |
 
+`go test -run '^$' -bench . -benchmem -count=3 ./internal/domain/extension ./internal/application/extensions`, same machine, upstream 1.151.0's 96 built-in extensions:
+
+| Benchmark | Result | Allocations |
+|---|---|---|
+| ParseManifest, typescript-language-features' package.json, GoCode decoder | 450 µs, 284 MB/s, 296 KB | 6,973 |
+| The same with encoding/json (reference, not used) | 1,250 µs, 101 MB/s, 555 KB | 7,000 |
+| ScanSystem, 96 built-ins, 1 worker | 13.9 ms, 7.0 MB | 114,113 |
+| ScanSystem, 96 built-ins, 4 workers | 7.7 to 8.7 ms, 6.9 MB | 114,105 |
+
+Before the one-pass decoder (encoding/json plus a second pass for the key order of `contributes`), the scan took 36 ms with one worker and 19 ms with four. VS Code's own scan of the same folders, and RSCode's and Zed's equivalents, are not measured yet; the ratio against them is open (`perf/startup`).
+
 The first run of the FrameReader benchmark found a quadratic copy: each frame moved the rest of the buffer to the front, 469 MB/s for 64 KiB frames. A read offset with one compaction per chunk made it 3.7 to 4.8 times faster and the stream 1.8 times faster (2.9 to 1.6 µs a message). This is why every hot path gets a benchmark before it is called done.
 
 ## Strict rules

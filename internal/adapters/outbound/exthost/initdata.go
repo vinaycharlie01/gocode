@@ -1,22 +1,16 @@
 package exthost
 
-import "path/filepath"
+import (
+	"github.com/vinaycharlie01/gocode/internal/base/uri"
+	"github.com/vinaycharlie01/gocode/internal/domain/extension"
+)
 
 // URI is UriComponents as JSON.stringify writes a URI: URI.revive on the host
-// side rebuilds it from these fields ($mid 1 is MarshalledId.Uri).
-type URI struct {
-	Mid       int    `json:"$mid"`
-	Scheme    string `json:"scheme"`
-	Authority string `json:"authority,omitempty"`
-	Path      string `json:"path"`
-	Query     string `json:"query,omitempty"`
-	Fragment  string `json:"fragment,omitempty"`
-}
+// side rebuilds it from these fields (internal/base/uri).
+type URI = uri.URI
 
 // FileURI is URI.file for an absolute path.
-func FileURI(path string) URI {
-	return URI{Mid: 1, Scheme: "file", Path: filepath.ToSlash(path)}
-}
+func FileURI(path string) URI { return uri.File(path) }
 
 // LogLevel is log.ts LogLevel.
 type LogLevel int
@@ -71,9 +65,22 @@ type ExtensionsSnapshot struct {
 }
 
 // ExtensionID is ExtensionIdentifier as JSON: its value and lower-case key.
-type ExtensionID struct {
-	Value string `json:"value"`
-	Lower string `json:"_lower"`
+type ExtensionID = extension.Identifier
+
+// NewExtensionsSnapshot is the init data's extensions from scanned
+// descriptions (internal/application/extensions.Snapshot).
+func NewExtensionsSnapshot(all []extension.Description, events map[string][]string, mine []extension.Identifier) ExtensionsSnapshot {
+	s := ExtensionsSnapshot{AllExtensions: make([]any, len(all)), ActivationEvents: events, MyExtensions: mine}
+	for i, d := range all {
+		s.AllExtensions[i] = d
+	}
+	if s.ActivationEvents == nil {
+		s.ActivationEvents = map[string][]string{}
+	}
+	if s.MyExtensions == nil {
+		s.MyExtensions = []ExtensionID{}
+	}
+	return s
 }
 
 // TelemetryInfo is IExtensionHostInitData.telemetryInfo. Telemetry is removed

@@ -9,3 +9,15 @@ import "context"
 type FileReader interface {
 	ReadFile(ctx context.Context, path string) ([]byte, error)
 }
+
+// DirEntry is one entry of a directory listing.
+type DirEntry struct {
+	Name  string
+	IsDir bool
+}
+
+// DirReader lists a directory. A missing directory is an error that wraps
+// fs.ErrNotExist.
+type DirReader interface {
+	ReadDir(ctx context.Context, path string) ([]DirEntry, error)
+}

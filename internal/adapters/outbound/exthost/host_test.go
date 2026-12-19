@@ -15,6 +15,10 @@ import (
 
 	"github.com/vinaycharlie01/gocode/internal/adapters/outbound/exthost/protocol"
 	"github.com/vinaycharlie01/gocode/internal/upstream"
+
+	"github.com/vinaycharlie01/gocode/internal/adapters/outbound/disk"
+	appext "github.com/vinaycharlie01/gocode/internal/application/extensions"
+	"github.com/vinaycharlie01/gocode/internal/domain/extension"
 )
 
 // bundle is the extension host go run ./port/tools/build/buildexthost writes.
@@ -302,6 +306,74 @@ func TestExtensionImportsVSCode(t *testing.T) {
 			}
 			if t.Failed() {
 				t.Logf("host output:\n%s", out.String())
+			}
+		})
+	}
+}
+
+// TestBootWithBuiltins starts the host with every built-in extension of
+// upstream's extensions folder, as the scanner reads them (seam/init-data),
+// and asks it to activate one: the host knows a scanned extension and
+// answers false for one it was not given (extHostExtensionService.ts
+// $activate).
+func TestBootWithBuiltins(t *testing.T) {
+	entry := requireBundle(t)
+	src := upstream.RequireSource(t)
+	scanned, err := appext.NewScanner(disk.Disk{}, disk.Disk{}, slog.New(slog.DiscardHandler), appext.Product{Version: upstream.Version}, 0).
+		ScanSystem(context.Background(), filepath.Join(src, "extensions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := appext.NewSnapshot(scanned)
+	for _, rt := range runtimes {
+		t.Run(rt.name, func(t *testing.T) {
+			runtime := requireRuntime(t, rt.runtime)
+			init := testInitData(t)
+			init.Extensions = NewExtensionsSnapshot(snap.All, snap.ActivationEvents, snap.Mine)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			var out lockedBuffer
+			h, err := Start(ctx, Config{Runtime: runtime, Args: rt.args, Entry: entry, Dir: filepath.Dir(entry), InitData: init, Output: &out})
+			if err != nil {
+				t.Fatalf("Start: %v\nhost output:\n%s", err, out.String())
+			}
+			rpc := NewRPC(h, slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			RegisterStartupActors(rpc)
+			rpcDone := make(chan error, 1)
+			go func() { rpcDone <- rpc.Run(ctx) }()
+			defer func() {
+				if err := h.Close(); err != nil {
+					t.Errorf("Close: %v", err)
+				}
+				if err := <-rpcDone; err != nil {
+					t.Errorf("RPC.Run: %v", err)
+				}
+				if t.Failed() {
+					t.Logf("host output:\n%s", out.String())
+				}
+			}()
+			if err := Boot(ctx, rpc); err != nil {
+				t.Fatalf("Boot: %v", err)
+			}
+			activate := func(id string) bool {
+				t.Helper()
+				reason := map[string]any{"startup": false, "extensionId": extension.NewIdentifier(id), "activationEvent": "gocode.test"}
+				res, err := rpc.Call(ctx, protocol.ProxyExtHostExtensionService, "$activate", []any{extension.NewIdentifier(id), reason}, false)
+				if err != nil {
+					t.Fatalf("$activate %s: %v", id, err)
+				}
+				var ok bool
+				if err := json.Unmarshal(res, &ok); err != nil {
+					t.Fatalf("$activate %s answered %s", id, res)
+				}
+				return ok
+			}
+			if !activate("vscode.theme-defaults") {
+				t.Errorf("the host does not know vscode.theme-defaults; %d extensions were sent", len(snap.All))
+			}
+			if activate("gocode.not-scanned") {
+				t.Error("the host activated an extension it was not given")
 			}
 		})
 	}
