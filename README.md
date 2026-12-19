@@ -12,7 +12,7 @@ Milestone 1 (foundation) is in progress. The window opens and draws the workbenc
 
 ## Build and run
 
-Requirements: Go 1.24+, a checkout of upstream VS Code at the `1.151.0` tag, and on Linux the Gio build dependencies (`libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev`).
+Requirements: Go 1.24+, a checkout of upstream VS Code at the `1.151.0` tag, and on Linux the Gio build dependencies (`libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libvulkan-dev`), and for the extension host (`go run ./port/tools/build/buildexthost`) Bun, Node and `libkrb5-dev`.
 
 ```
 git clone --branch 1.151.0 --depth 1 https://github.com/microsoft/vscode upstream   # or VSCODE_SRC=/path/to/checkout

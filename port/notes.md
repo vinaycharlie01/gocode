@@ -61,14 +61,20 @@ Checked 2026-12-19: each local checkout was at its upstream head.
 - Plugins declared in `.claude/settings.json` load when Claude Code starts in the repository and the folder is trusted; a session that was already running when the file was added does not have them.
 - ECC rules are copied because plugins cannot ship rules (ECC README). `rules/golang/hooks.md` suggests gofmt, go vet and staticcheck hooks; not added yet, `go vet ./...` and `gofmt -l .` run by hand before each commit.
 
+### Upstream's npm lock
+
+- Upstream pins its npm packages in `pnpm-lock.yaml` (lockfileVersion 9.0): two YAML documents, the lock being the last one; there is no package-lock.json. `port/tools/internal/pnpmlock` reads the subset pnpm writes (root importer, snapshots, overrides) line by line and fails on any other line in those sections, so a format change is an error, not a silent skip. No YAML module was added for it.
+- Bun's `overrides` pin a package by name across the tree. A name the closure holds at several versions (node-addon-api at 7.1.0 and 8.9.2) cannot be pinned that way; the post-install check catches a wrong one.
+- Without upstream's own `kerberos@2.1.1>node-addon-api: 7.1.0` override, Bun installs node-addon-api 6.1.0 under kerberos (its `^6.1.0` range). Bun 1.4.4 honours npm's nested form `{"kerberos": {"node-addon-api": "7.1.0"}}` (probed with and without it), so buildexthost carries upstream's nested overrides across (`lock_pin.go`).
+- With the locked prebuild-install 7.1.2, kerberos finds no prebuilt binary and builds from source, which needs the Kerberos headers: `libkrb5-dev` on Linux, as upstream's own CI installs (`.github/actions/install-linux-packages/packages.txt`).
+
 ## Go-only automation
 
 Tools are Go commands under `port/tools`, run with `go run ./port/tools/<group>/<name>` from the repository root. The architecture test refuses shell, Python and JavaScript files and executable scripts. Bun is run only as the extension host runtime and, once it exists, by a Go command that bundles upstream's host.
 
 ## Next
 
-1. Pin the host's npm packages to upstream's pnpm-lock.yaml (`seam/bun-runtime`).
+1. The extension scanner, so the init data and `$startExtensionHost` carry the built-in extensions (`seam/init-data`), and the main-thread services behind the startup calls (`seam/main-thread-actors`).
 2. A real-extension compatibility harness: load upstream's built-in extensions from `upstream/extensions` unchanged in the host, activate them, and record per API what they call, feeding `port/compatibility/api.md`.
-3. The extension scanner, so the init data and `$startExtensionHost` carry the built-in extensions (`seam/init-data`), and the main-thread services behind the startup calls (`seam/main-thread-actors`).
-4. Reference screenshots of VS Code 1.151.0 at 1440x900 and a Go pixel diff (`look/screenshot-diff`).
-5. Text buffer: port `pieceTreeTextBuffer` with its tests, then measure.
+3. Reference screenshots of VS Code 1.151.0 at 1440x900 and a Go pixel diff (`look/screenshot-diff`).
+4. Text buffer: port `pieceTreeTextBuffer` with its tests, then measure.

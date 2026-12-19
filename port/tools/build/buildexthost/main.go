@@ -6,7 +6,8 @@
 // inlines product.json (port/product.json over upstream's) and package.json
 // into bootstrap-meta.ts as upstream's build does, and bundles the entry with
 // `bun build` into out-exthost/out, leaving npm packages external. The packages the bundle imports
-// are then installed into out-exthost/node_modules at upstream's versions.
+// are then installed into out-exthost/node_modules at the exact versions of
+// upstream's pnpm-lock.yaml, and the installed tree is checked against it.
 // The upstream checkout is never written.
 //
 // Run from the repository root: go run ./port/tools/build/buildexthost
@@ -99,14 +100,13 @@ func run(ctx context.Context, out, bun string) error {
 	if err := os.WriteFile(filepath.Join(build, "src", "bootstrap-exthost.ts"), []byte(entry), 0o644); err != nil {
 		return fmt.Errorf("write entry: %w", err)
 	}
-	upstreamPkg, err := inlineMeta(src, build)
-	if err != nil {
+	if _, err := inlineMeta(src, build); err != nil {
 		return err
 	}
 	if err := command(ctx, ".", bun, "build", filepath.Join(build, "src", "bootstrap-exthost.ts"), "--target=node", "--format=esm", "--packages=external", "--outdir="+filepath.Join(out, "out")); err != nil {
 		return fmt.Errorf("bundle: %w", err)
 	}
-	return installPackages(ctx, out, bun, upstreamPkg)
+	return installPackages(ctx, src, out, bun)
 }
 
 func copyTree(from, to string) error {
@@ -207,42 +207,37 @@ func inlineMeta(src, build string) (map[string]any, error) {
 var bare = regexp.MustCompile(`(?:from\s*|import\s*\(\s*|require\d*\s*\(\s*|import\s+|importAMDNodeModule\(\s*)["']((?:@[\w.-]+/)?[\w@][\w.-]*)(?:/[^"']*)?["']`)
 
 // installPackages writes out-exthost/package.json with the packages the bundle
-// imports, at the versions of upstream's package.json, and installs them.
-func installPackages(ctx context.Context, out, bun string, upstreamPkg map[string]any) error {
+// imports, pinned to the exact versions upstream's pnpm-lock.yaml resolves,
+// with the packages they pull in pinned through overrides, installs them, and
+// checks the installed tree against the lock (lock.go).
+func installPackages(ctx context.Context, src, out, bun string) error {
+	lock, err := readLock(filepath.Join(src, "pnpm-lock.yaml"))
+	if err != nil {
+		return err
+	}
 	bundle, err := os.ReadFile(filepath.Join(out, "out", "bootstrap-exthost.js"))
 	if err != nil {
 		return fmt.Errorf("read bundle: %w", err)
 	}
-	versions := map[string]string{}
-	for _, field := range []string{"devDependencies", "optionalDependencies", "dependencies"} {
-		if deps, ok := upstreamPkg[field].(map[string]any); ok {
-			for name, v := range deps {
-				if s, ok := v.(string); ok {
-					versions[name] = s
-				}
-			}
-		}
-	}
 	deps := map[string]string{}
-	var unknown []string
+	unknown := map[string]bool{}
 	for _, m := range bare.FindAllSubmatch(bundle, -1) {
 		name := string(m[1])
 		if strings.HasPrefix(name, "node:") || isBuiltin(name) || name == "vscode" || name == "electron" {
 			continue
 		}
-		if v, ok := versions[name]; ok {
+		if v, ok := lock.Version(name); ok {
 			deps[name] = v
-		} else if _, seen := deps[name]; !seen {
-			unknown = append(unknown, name)
-			deps[name] = ""
+		} else {
+			unknown[name] = true
 		}
 	}
-	for _, name := range unknown {
-		delete(deps, name)
-	}
-	sort.Strings(unknown)
 	if len(unknown) > 0 {
-		slog.Warn("bundle imports packages upstream's package.json does not list", "packages", strings.Join(unknown, " "))
+		slog.Warn("bundle imports packages upstream's lock does not list", "packages", strings.Join(sortedKeys(unknown), " "))
+	}
+	closure, overrides, err := pinned(lock, deps)
+	if err != nil {
+		return err
 	}
 	// Native packages build their addon in a postinstall, which Bun runs only
 	// for trusted dependencies.
@@ -253,18 +248,18 @@ func installPackages(ctx context.Context, out, bun string, upstreamPkg map[strin
 		}
 	}
 	sort.Strings(trusted)
-	manifest, err := json.MarshalIndent(map[string]any{"name": "gocode-exthost", "private": true, "type": "module", "dependencies": deps, "trustedDependencies": trusted}, "", "\t")
+	manifest, err := json.MarshalIndent(map[string]any{"name": "gocode-exthost", "private": true, "type": "module", "dependencies": deps, "overrides": overrides, "trustedDependencies": trusted}, "", "\t")
 	if err != nil {
 		return fmt.Errorf("encode package.json: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(out, "package.json"), manifest, 0o644); err != nil {
 		return fmt.Errorf("write package.json: %w", err)
 	}
-	slog.Info("installing extension host packages", "count", len(deps))
+	slog.Info("installing extension host packages", "direct", len(deps), "locked", len(closure), "overrides", len(overrides))
 	if err := command(ctx, out, bun, "install", "--no-save"); err != nil {
 		return fmt.Errorf("install packages: %w", err)
 	}
-	return nil
+	return checkInstalled(filepath.Join(out, "node_modules"), closure)
 }
 
 var builtins = map[string]bool{}
