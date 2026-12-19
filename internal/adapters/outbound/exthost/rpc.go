@@ -193,6 +193,7 @@ func (r *RPC) receiveRequest(ctx context.Context, wg *sync.WaitGroup, msg protoc
 // errors.
 func (r *RPC) invoke(ctx context.Context, h Handler, req Request) (any, error) {
 	if h == nil {
+		r.logger.Debug("no handler for extension host request", "actor", proxyName(req.Proxy), "method", req.Method, "args", string(req.Args))
 		r.mu.Lock()
 		_, known := r.handlers[req.Proxy]
 		r.mu.Unlock()

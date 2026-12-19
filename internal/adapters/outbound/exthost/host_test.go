@@ -3,6 +3,8 @@ package exthost
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -174,5 +176,133 @@ func TestConnectionFreeEnv(t *testing.T) {
 	want := []string{"PATH=/bin", "VSCODE_EXTHOST_IPC_HOOKS=keep"}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("env = %q, want %q", got, want)
+	}
+}
+
+// fixtureExtension writes an extension that registers command when it
+// activates, and returns its description for the init data. Fixtures are
+// written by the test so the repository holds no JavaScript.
+func fixtureExtension(t *testing.T, root, name, moduleType string, files map[string]string) map[string]any {
+	t.Helper()
+	dir := filepath.Join(root, name)
+	manifest := map[string]any{"name": name, "publisher": "gocode-test", "version": "1.0.0", "engines": map[string]string{"vscode": "*"}, "main": "./main.js", "activationEvents": []string{"*"}}
+	if moduleType != "" {
+		manifest["type"] = moduleType
+	}
+	pkg, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["package.json"] = string(pkg)
+	for rel, content := range files {
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := "gocode-test." + name
+	desc := map[string]any{
+		"identifier":         ExtensionID{Value: id, Lower: id},
+		"targetPlatform":     "undefined",
+		"isBuiltin":          false,
+		"isUserBuiltin":      false,
+		"isUnderDevelopment": false,
+		"preRelease":         false,
+		"extensionLocation":  FileURI(dir),
+	}
+	for k, v := range manifest {
+		desc[k] = v
+	}
+	return desc
+}
+
+// TestExtensionImportsVSCode activates an ES module extension (static
+// import of vscode), and a CommonJS one that requires vscode and imports an
+// .mjs file that imports it: on Node through module.registerHooks, on Bun
+// through the patch's Bun.plugin rewrite (seam/vscode-module-bun).
+func TestExtensionImportsVSCode(t *testing.T) {
+	entry := requireBundle(t)
+	for _, rt := range runtimes {
+		t.Run(rt.name, func(t *testing.T) {
+			runtime := requireRuntime(t, rt.runtime)
+			root := t.TempDir()
+			esm := fixtureExtension(t, root, "esm", "module", map[string]string{
+				"main.js": "import * as vscode from 'vscode';\nexport function activate() {\n\tvscode.commands.registerCommand('gocode.test.esm', () => vscode.version);\n}\n",
+			})
+			cjs := fixtureExtension(t, root, "cjs", "", map[string]string{
+				"main.js":   "const vscode = require('vscode');\nexports.activate = async () => {\n\tvscode.commands.registerCommand('gocode.test.cjs', () => 1);\n\tconst lazy = await import('./lazy.mjs');\n\tlazy.register();\n};\n",
+				"lazy.mjs":  "import { commands } from 'vscode';\nexport function register() {\n\tcommands.registerCommand('gocode.test.mjs', () => 1);\n}\n",
+				"other.mjs": "export const unused = true;\n",
+			})
+			init := testInitData(t)
+			for _, ext := range []map[string]any{esm, cjs} {
+				id := ext["identifier"].(ExtensionID)
+				init.Extensions.AllExtensions = append(init.Extensions.AllExtensions, ext)
+				init.Extensions.MyExtensions = append(init.Extensions.MyExtensions, id)
+				init.Extensions.ActivationEvents[id.Value] = []string{"*"}
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			var out lockedBuffer
+			h, err := Start(ctx, Config{Runtime: runtime, Args: rt.args, Entry: entry, Dir: filepath.Dir(entry), InitData: init, Output: &out})
+			if err != nil {
+				t.Fatalf("Start: %v\nhost output:\n%s", err, out.String())
+			}
+			// Unhandled calls are logged into the output shown on failure.
+			rpc := NewRPC(h, slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			RegisterStartupActors(rpc)
+			var mu sync.Mutex
+			commands := map[string]bool{}
+			var unexpected []string
+			rpc.Handle(protocol.ProxyMainThreadCommands, "$registerCommand", func(_ context.Context, req Request) (any, error) {
+				var args []any
+				if err := json.Unmarshal(req.Args, &args); err != nil {
+					return nil, err
+				}
+				if id, ok := args[0].(string); ok {
+					mu.Lock()
+					commands[id] = true
+					mu.Unlock()
+				}
+				return nil, nil
+			})
+			rpc.Handle(protocol.ProxyMainThreadErrors, "$onUnexpectedError", func(_ context.Context, req Request) (any, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				unexpected = append(unexpected, string(req.Args))
+				return nil, nil
+			})
+			rpcDone := make(chan error, 1)
+			go func() { rpcDone <- rpc.Run(ctx) }()
+
+			// $startExtensionHost resolves after the eager (*) extensions
+			// activated.
+			if err := Boot(ctx, rpc); err != nil {
+				t.Errorf("Boot: %v", err)
+			}
+			if err := h.Close(); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+			if err := <-rpcDone; err != nil {
+				t.Errorf("RPC.Run: %v", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for _, id := range []string{"gocode.test.esm", "gocode.test.cjs", "gocode.test.mjs"} {
+				if !commands[id] {
+					t.Errorf("command %s not registered", id)
+				}
+			}
+			for _, u := range unexpected {
+				t.Errorf("host reported an unexpected error: %s", u)
+			}
+			if t.Failed() {
+				t.Logf("host output:\n%s", out.String())
+			}
+		})
 	}
 }

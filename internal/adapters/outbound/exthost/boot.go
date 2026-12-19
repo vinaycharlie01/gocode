@@ -97,11 +97,22 @@ func RegisterStartupActors(rpc *RPC) {
 		{protocol.ProxyMainThreadSearch, "$registerTextSearchProvider"},
 		{protocol.ProxyMainThreadTask, "$registerSupportedExecutions"},
 		{protocol.ProxyMainThreadTask, "$registerTaskSystem"},
+		{protocol.ProxyMainThreadDebugService, "$registerDebugTypes"},
+		{protocol.ProxyMainThreadExtensionService, "$onWillActivateExtension"},
+		{protocol.ProxyMainThreadExtensionService, "$onDidActivateExtension"},
+		{protocol.ProxyMainThreadExtensionService, "$setPerformanceMarks"},
+		// No extension state is stored yet: undefined is what a first run reads.
+		{protocol.ProxyMainThreadStorage, "$initializeExtensionStorage"},
 	}
 	for _, s := range stubs {
 		rpc.Handle(s.proxy, s.method, none)
 	}
 	// extHostWindow.ts destructures { isFocused, isActive }.
+	// Telemetry is removed (port/notes.md, decision "telemetry"): main drops
+	// every event the host still reports.
+	for _, method := range []string{"$publicLog", "$publicLog2"} {
+		rpc.Handle(protocol.ProxyMainThreadTelemetry, method, none)
+	}
 	rpc.Handle(protocol.ProxyMainThreadWindow, "$getInitialState", func(context.Context, Request) (any, error) {
 		return map[string]bool{"isFocused": true, "isActive": true}, nil
 	})
@@ -113,6 +124,12 @@ func RegisterStartupActors(rpc *RPC) {
 		rpc.logger.Info("extension host console", "message", json.RawMessage(req.Args))
 		return nil, nil
 	})
+	for _, method := range []string{"$onExtensionActivationError", "$onExtensionRuntimeError"} {
+		rpc.Handle(protocol.ProxyMainThreadExtensionService, method, func(_ context.Context, req Request) (any, error) {
+			rpc.logger.Error("extension error", "method", req.Method, "args", json.RawMessage(req.Args))
+			return nil, nil
+		})
+	}
 	rpc.Handle(protocol.ProxyMainThreadErrors, "$onUnexpectedError", func(_ context.Context, req Request) (any, error) {
 		rpc.logger.Error("extension host unexpected error", "error", json.RawMessage(req.Args))
 		return nil, nil

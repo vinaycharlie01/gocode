@@ -1,0 +1,159 @@
+diff --git a/src/vs/workbench/api/node/extHostExtensionService.ts b/src/vs/workbench/api/node/extHostExtensionService.ts
+index bda1104..855c12b 100644
+--- a/src/vs/workbench/api/node/extHostExtensionService.ts
++++ b/src/vs/workbench/api/node/extHostExtensionService.ts
+@@ -23,7 +23,11 @@ import nodeModule from 'node:module';
+ import { assertType } from '../../../base/common/types.js';
+ import { generateUuid } from '../../../base/common/uuid.js';
+ import { BidirectionalMap } from '../../../base/common/map.js';
+-import { DisposableStore, toDisposable } from '../../../base/common/lifecycle.js';
++import { DisposableStore, IDisposable, toDisposable } from '../../../base/common/lifecycle.js';
++import { escapeRegExpCharacters } from '../../../base/common/strings.js';
++import { join } from '../../../base/common/path.js';
++import type { ExtensionDescriptionRegistry } from '../../services/extensions/common/extensionDescriptionRegistry.js';
++import { readFileSync } from 'node:fs';
+ import { markNodeCompileCacheReady } from '../../../base/node/nodeCompileCache.js';
+ const require = nodeModule.createRequire(import.meta.url);
+ 
+@@ -74,6 +78,38 @@ class NodeModuleRequireInterceptor extends RequireInterceptor {
+ 			return originalResolveFilename.call(this, request, parent, isMain, options);
+ 		};
+ 
++		// GoCode: Bun's require() never calls Module._load, but it does call
++		// Module._resolveFilename and reads require.cache. An intercepted module
++		// resolves to a cache entry that holds what the factory returns for the
++		// requiring extension, the value _load returns above.
++		if (process.versions.bun) {
++			const cacheKeys = new Map<unknown, string>();
++			const bunResolveFilename = node_module._resolveFilename;
++			node_module._resolveFilename = function resolveFilename(request: string, parent: { filename?: string } | undefined, isMain: boolean, options?: { paths?: string[] }) {
++				const moduleName = applyAlternatives(request);
++				const factory = that._factories.get(moduleName);
++				if (!factory || !parent?.filename) {
++					return bunResolveFilename.call(this, request, parent, isMain, options);
++				}
++				const exports = factory.load(
++					moduleName,
++					URI.file(realpathSync(parent.filename)),
++					request => originalLoad.apply(node_module, [request, parent, isMain])
++				);
++				let key = cacheKeys.get(exports);
++				if (!key) {
++					key = `/gocode-module/${generateUuid()}/${moduleName}`;
++					const entry = new node_module(key);
++					entry.filename = key;
++					entry.loaded = true;
++					entry.exports = exports;
++					node_module._cache[key] = entry;
++					cacheKeys.set(exports, key);
++				}
++				return key;
++			};
++		}
++
+ 		const applyAlternatives = (request: string) => {
+ 			for (const alternativeModuleName of that._alternatives) {
+ 				const alternative = alternativeModuleName(request);
+@@ -128,6 +164,16 @@ class NodeModuleRequireInterceptor extends RequireInterceptor {
+ 			}
+ 			return scriptDataUrlSrc;
+ 		};
++		// GoCode: Bun has no module.registerHooks, and its runtime onResolve is not
++		// called for a bare specifier. The ES modules of this host's extensions get
++		// their vscode imports rewritten as they load, to the data: URL the hook
++		// below resolves to.
++		if (typeof nodeModule.registerHooks !== 'function') {
++			if (process.versions.bun) {
++				this._store.add(installBunVSCodeImport(this._extensionRegistry.mine, lookup));
++			}
++			return;
++		}
+ 		const hooks = nodeModule.registerHooks({
+ 			resolve: (specifier, context, nextResolve) => {
+ 				if (specifier !== 'vscode' || !context.parentURL) {
+@@ -144,6 +190,85 @@ class NodeModuleRequireInterceptor extends RequireInterceptor {
+ 	}
+ }
+ 
++// GoCode: the part of Bun's runtime plugin API the vscode import uses.
++declare const Bun: {
++	plugin(plugin: { name: string; setup(build: { onLoad(options: { filter: RegExp }, callback: (args: { path: string }) => { contents: string; loader: 'js' }): void }): void }): void;
++};
++
++// GoCode: `from 'vscode'`, `import 'vscode'` and `import('vscode')` in ES module source.
++const vscodeImportPattern = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])vscode\2/g;
++
++interface IModuleRoot {
++	readonly path: string;
++	/** `"type": "module"`: its .js files are ES modules too, not only its .mjs files. */
++	readonly esm: boolean;
++}
++
++/**
++ * GoCode: rewrites the vscode imports of the ES modules of the registry's extensions on Bun. Only ES module
++ * files may match: Bun hands a CommonJS file loaded through a plugin to require() with empty exports. A
++ * Bun plugin cannot be removed and its filter is fixed, so extensions added later get a plugin of their own.
++ */
++function installBunVSCodeImport(registry: ExtensionDescriptionRegistry, lookup: (parentUrl: string) => string): IDisposable {
++	const covered = new Set<string>();
++	const addPlugin = () => {
++		const roots = registry.getAllExtensionDescriptions().flatMap(moduleRoots).filter(root => !covered.has(root.path));
++		if (roots.length === 0) {
++			return;
++		}
++		roots.forEach(root => covered.add(root.path));
++		Bun.plugin({
++			name: 'gocode-vscode-import',
++			setup(build) {
++				// onLoad stays synchronous: an async onLoad fails every require() of a file it matches.
++				build.onLoad({ filter: moduleFilter(roots) }, ({ path }) => {
++					const source = readFileSync(path, 'utf8');
++					if (!source.includes('vscode')) {
++						return { contents: source, loader: 'js' };
++					}
++					const url = lookup(URI.file(path).toString());
++					return { contents: source.replace(vscodeImportPattern, (_match, prefix: string) => `${prefix}'${url}'`), loader: 'js' };
++				});
++			}
++		});
++	};
++	addPlugin();
++	return registry.onDidChange(addPlugin);
++}
++
++/** GoCode: an extension's folder, and the `"type": "module"` packages it depends on directly. */
++function moduleRoots(extension: IExtensionDescription): IModuleRoot[] {
++	if (extension.extensionLocation.scheme !== Schemas.file) {
++		return [];
++	}
++	// Bun matches the real path of the file it loads.
++	const location = realpathSync(extension.extensionLocation.fsPath);
++	const roots: IModuleRoot[] = [{ path: location, esm: extension.type === 'module' }];
++	for (const name of Object.keys(extension.dependencies ?? {})) {
++		const folder = join(location, 'node_modules', name);
++		try {
++			if (JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')).type === 'module') {
++				roots.push({ path: realpathSync(folder), esm: true });
++			}
++		} catch {
++			// A dependency bundled into the extension's own code has no folder.
++		}
++	}
++	return roots;
++}
++
++/** GoCode: .mjs files under any root and .js files under an ES module root, outside their nested node_modules. */
++function moduleFilter(roots: IModuleRoot[]): RegExp {
++	const group = (paths: string[]) => `^(?:${paths.map(escapeRegExpCharacters).join('|')})[\\\\/](?!.*[\\\\/]node_modules[\\\\/])(?!node_modules[\\\\/])`;
++	const all = roots.map(root => root.path);
++	const esm = roots.filter(root => root.esm).map(root => root.path);
++	const patterns = [`${group(all)}.*\\.mjs$`];
++	if (esm.length > 0) {
++		patterns.push(`${group(esm)}.*\\.js$`);
++	}
++	return new RegExp(patterns.join('|'));
++}
++
+ export class ExtHostExtensionService extends AbstractExtHostExtensionService {
+ 
+ 	readonly extensionRuntime = ExtensionRuntime.Node;
